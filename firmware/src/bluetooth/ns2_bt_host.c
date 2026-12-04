@@ -68,6 +68,9 @@ extern const bt_transport_t bt_transport_cyw43;
 #define WIPE_FLASH_MS     1200
 static btstack_timer_source_t control_timer;
 static btstack_timer_source_t rumble_timer;  // see RUMBLE_TICK_MS's own comment above
+// Deferred BLE input routing, see input_timer_handler().
+#define INPUT_TICK_MS     1
+static btstack_timer_source_t input_timer;
 #ifdef NS2_DS5_AUDIO
 static btstack_timer_source_t audio_timer;
 #define AUDIO_TICK_MS 2
@@ -238,6 +241,17 @@ static void rumble_timer_handler(btstack_timer_source_t *ts) {
     // deflection indefinitely. Cheap early-out in every other mode.
     ns2_kbm_runtime_service();
     btstack_run_loop_set_timer(ts, RUMBLE_TICK_MS);
+    btstack_run_loop_add_timer(ts);
+}
+
+// BLE input reports are deferred out of the notification handler to keep the BTstack callback
+// stack shallow, and used to be routed only from btstack_host_process() on the 30 ms control
+// tick. That held a genuine Pro Controller 2's 7.5 ms input stream for 30-60 ms before the
+// console could see it. Route the deferred report from its own short timer instead. It does
+// nothing when no report is waiting.
+static void input_timer_handler(btstack_timer_source_t *ts) {
+    btstack_host_service_pending_ble_report();
+    btstack_run_loop_set_timer(ts, INPUT_TICK_MS);
     btstack_run_loop_add_timer(ts);
 }
 
@@ -538,6 +552,10 @@ void ns2_bt_core_task(void) {
     btstack_run_loop_set_timer_handler(&rumble_timer, rumble_timer_handler);
     btstack_run_loop_set_timer(&rumble_timer, RUMBLE_TICK_MS);
     btstack_run_loop_add_timer(&rumble_timer);
+
+    btstack_run_loop_set_timer_handler(&input_timer, input_timer_handler);
+    btstack_run_loop_set_timer(&input_timer, INPUT_TICK_MS);
+    btstack_run_loop_add_timer(&input_timer);
 
 #ifdef NS2_DS5_AUDIO
     btstack_run_loop_set_timer_handler(&audio_timer, audio_timer_handler);

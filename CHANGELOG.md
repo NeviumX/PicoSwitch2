@@ -3,6 +3,25 @@
 Release notes describe user-visible behavior. Detailed implementation history remains in
 `docs/archive/` and the experiment records.
 
+## Unreleased
+
+### Bluetooth input
+
+- **BLE controller input reaches the console without the 30 ms wait.** A BLE
+  notification handler defers its report, and that report was routed only from
+  `btstack_host_process()` on the 30 ms control tick. For a genuine Pro
+  Controller 2, the native `0x000E` path also dropped every newer report while
+  one waited, so a button edge usually reached the console only after the next
+  tick but one: 30 to 60 ms late. A 240 fps camera measured about 46 ms more
+  delay through the adapter than with the controller paired to the console
+  directly. The deferred report is now routed from its own 1 ms core1 timer,
+  and the newest report replaces a waiting one on every BLE path. Validation:
+  board build, tool tests, and physical hardware on a Pico 2 W with a Switch 2
+  console and a genuine Pro Controller 2. With the same camera, a button press
+  now takes about 19 frames through the adapter, the same as the controller
+  paired to the console directly; it was 30 to 31 frames before. Host C tests
+  were not run.
+
 ## 2.6.1 — 2026-11-22
 
 Android Controller Link on one Bluetooth link, a cleaner radio for it, the

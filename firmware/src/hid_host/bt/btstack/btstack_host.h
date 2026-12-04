@@ -217,6 +217,14 @@ void btstack_host_register_connect_callback(btstack_host_connect_callback_t call
 // Process BTstack events - call from main loop
 void btstack_host_process(void);
 
+// Route the BLE input report that a notification handler deferred, if one is
+// waiting. btstack_host_process() also does this, but it runs only on the 30 ms
+// control tick, which held every BLE controller's input for 30-60 ms. Call this
+// from a fast core1 run-loop timer. It must not be called from inside a
+// notification handler: the deferral exists to keep the BTstack callback stack
+// shallow.
+void btstack_host_service_pending_ble_report(void);
+
 // ============================================================================
 // STATUS
 // ============================================================================

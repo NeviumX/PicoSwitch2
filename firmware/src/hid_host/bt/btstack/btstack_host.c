@@ -4945,6 +4945,15 @@ __attribute__((weak)) void btstack_host_transport_process(void) {
     // Default: no-op, transport should override
 }
 
+void btstack_host_service_pending_ble_report(void)
+{
+    if (!ble_report_pending) return;
+    ble_report_pending = false;
+    route_ble_hid_report(pending_ble_conn_index,
+                         pending_ble_connection_generation,
+                         pending_ble_report, pending_ble_report_len);
+}
+
 void btstack_host_process(void)
 {
     if (!hid_state.initialized) return;
@@ -4969,13 +4978,9 @@ void btstack_host_process(void)
     }
 #endif
 
-    // Process any pending BLE HID report (deferred from BTstack callback to avoid stack overflow)
-    if (ble_report_pending) {
-        ble_report_pending = false;
-        route_ble_hid_report(pending_ble_conn_index,
-                             pending_ble_connection_generation,
-                             pending_ble_report, pending_ble_report_len);
-    }
+    // Process any pending BLE HID report (deferred from BTstack callback to avoid stack overflow).
+    // The fast input timer in ns2_bt_host.c normally gets there first; this stays as a fallback.
+    btstack_host_service_pending_ble_report();
 
     // Retry Switch 2 init if stuck (no ACK received)
     switch2_retry_init_if_needed();
@@ -10509,8 +10514,8 @@ static void sw2_motion_notification_handler(uint8_t packet_type, uint16_t channe
                                          conn->vid, conn->pid,
                                          value, value_length, time_us_32());
 
-    if (ble_report_pending) return;
-
+    // The newest report replaces one still waiting, as on the 0x000A and generic BLE HID paths.
+    // Keeping the older one instead delayed a fresh button edge by a whole service period.
     uint8_t normalized[63];
     if (!switch2_normalize_pro_000e(value, value_length, normalized)) return;
     memcpy(pending_ble_report, normalized, sizeof(normalized));
@@ -10569,7 +10574,7 @@ static void sw2_pro2_audio_notification_handler(uint8_t packet_type, uint16_t ch
                                          connection_generation,
                                          conn->vid, conn->pid,
                                          compact, sizeof(compact), now_us);
-    if (ble_report_pending) return;
+    // Newest wins, as in sw2_motion_notification_handler().
     uint8_t normalized[63];
     if (!switch2_normalize_pro_000e(compact, sizeof(compact), normalized)) return;
     memcpy(pending_ble_report, normalized, sizeof(normalized));
