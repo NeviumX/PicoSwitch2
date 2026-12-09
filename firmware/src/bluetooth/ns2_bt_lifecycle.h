@@ -544,4 +544,25 @@ int ns2_bt_find_bond_slot(ns2_bt_bond_entry_at_fn entry_at,
                           int address_type,
                           bool match_address_type);
 
+// Controller-first backpressure for management BLE response notifications.
+//
+// Management responses are pumped from a fast core1 timer so clients do not
+// wait up to 30 ms on the control tick. While a controller is active, gameplay
+// traffic (a deferred BLE input report waiting to be routed, or tight shared
+// HCI ACL TX buffer headroom where sending would leave < 1 slot free for the
+// controller) strictly outranks management replies.
+//
+// `max_defer_ms` caps how long a reply may yield so sustained controller
+// traffic cannot starve a management client into timing out.
+typedef struct {
+    bool controller_connected;
+    bool ble_report_pending;
+    int free_acl_slots;
+    int min_free_acl_slots_with_controller;
+    uint32_t waited_ms;
+    uint32_t max_defer_ms;
+} ns2_bt_mgmt_tx_priority_t;
+
+bool ns2_bt_mgmt_tx_should_defer(const ns2_bt_mgmt_tx_priority_t *in);
+
 #endif

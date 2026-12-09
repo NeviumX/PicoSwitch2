@@ -877,6 +877,67 @@ static void test_companion_audio_link_params(void)
     assert(mgmt.interval_max_units > audio.interval_max_units);
 }
 
+static void test_mgmt_tx_priority_yields_to_controller_with_starvation_cap(void)
+{
+    // Null input fails open (does not permanently suppress replies).
+    assert(!ns2_bt_mgmt_tx_should_defer(NULL));
+
+    // No controller connected and no deferred BLE report: send immediately even
+    // when only 1 ACL slot is free.
+    ns2_bt_mgmt_tx_priority_t idle = {
+        .controller_connected = false,
+        .ble_report_pending = false,
+        .free_acl_slots = 1,
+        .min_free_acl_slots_with_controller = 2,
+        .waited_ms = 0u,
+        .max_defer_ms = 15u,
+    };
+    assert(!ns2_bt_mgmt_tx_should_defer(&idle));
+
+    // A deferred BLE input report always takes priority while under the cap.
+    ns2_bt_mgmt_tx_priority_t pending_input = idle;
+    pending_input.ble_report_pending = true;
+    assert(ns2_bt_mgmt_tx_should_defer(&pending_input));
+
+    // Connected controller with headroom (2 or 3 free ACL slots) and no pending
+    // input: management may transmit immediately.
+    ns2_bt_mgmt_tx_priority_t connected_ok = {
+        .controller_connected = true,
+        .ble_report_pending = false,
+        .free_acl_slots = 2,
+        .min_free_acl_slots_with_controller = 2,
+        .waited_ms = 0u,
+        .max_defer_ms = 15u,
+    };
+    assert(!ns2_bt_mgmt_tx_should_defer(&connected_ok));
+    connected_ok.free_acl_slots = 3;
+    assert(!ns2_bt_mgmt_tx_should_defer(&connected_ok));
+
+    // Connected controller with 0 or 1 free ACL slot yields so management never
+    // leaves < 1 free slot for the controller.
+    ns2_bt_mgmt_tx_priority_t low_slots = connected_ok;
+    low_slots.free_acl_slots = 1;
+    assert(ns2_bt_mgmt_tx_should_defer(&low_slots));
+    low_slots.free_acl_slots = 0;
+    assert(ns2_bt_mgmt_tx_should_defer(&low_slots));
+
+    // Starvation cap: just below max_defer_ms still yields; at or past
+    // max_defer_ms releases the reply even under sustained controller load.
+    ns2_bt_mgmt_tx_priority_t capped = {
+        .controller_connected = true,
+        .ble_report_pending = true,
+        .free_acl_slots = 0,
+        .min_free_acl_slots_with_controller = 2,
+        .waited_ms = 14u,
+        .max_defer_ms = 15u,
+    };
+    assert(ns2_bt_mgmt_tx_should_defer(&capped));
+    capped.waited_ms = 15u;
+    assert(!ns2_bt_mgmt_tx_should_defer(&capped));
+    capped.waited_ms = 100u;
+    assert(!ns2_bt_mgmt_tx_should_defer(&capped));
+}
+
 int main(void)
 {
     test_disconnect_convergence_after_btstack_1_8();
@@ -890,6 +951,7 @@ int main(void)
     test_mgmt_link_params_ride_through_peer_stalls();
     test_le_link_params_validity_rules();
     test_companion_audio_link_params();
+    test_mgmt_tx_priority_yields_to_controller_with_starvation_cap();
     test_classic_trust_is_cross_transport();
     test_companion_session_trust_is_peer_bound();
     test_inquiry_restart_gap();

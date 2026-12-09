@@ -289,3 +289,17 @@ int ns2_bt_find_bond_slot(ns2_bt_bond_entry_at_fn entry_at,
     }
     return -1;
 }
+
+bool ns2_bt_mgmt_tx_should_defer(const ns2_bt_mgmt_tx_priority_t *in)
+{
+    if (!in)
+        return false;
+    if (in->max_defer_ms > 0u && in->waited_ms >= in->max_defer_ms)
+        return false;
+    if (in->ble_report_pending)
+        return true;
+    if (in->controller_connected &&
+        in->free_acl_slots < in->min_free_acl_slots_with_controller)
+        return true;
+    return false;
+}

@@ -240,6 +240,10 @@ static void rumble_timer_handler(btstack_timer_source_t *ts) {
     // without a periodic tick the translated stick would hold its last
     // deflection indefinitely. Cheap early-out in every other mode.
     ns2_kbm_runtime_service();
+    // Pump any published management BLE response after controller feedback has
+    // run, avoiding the 30 ms control-tick wait while keeping controller
+    // traffic strictly ahead of management (via controller-first backpressure).
+    btstack_host_service_config_ble_response();
     btstack_run_loop_set_timer(ts, RUMBLE_TICK_MS);
     btstack_run_loop_add_timer(ts);
 }

@@ -225,6 +225,14 @@ void btstack_host_process(void);
 // shallow.
 void btstack_host_service_pending_ble_report(void);
 
+// Pump a published management BLE response notification out of the wireless
+// bridge, subject to controller-first backpressure. btstack_host_process()
+// still calls this via config_ble_service_task() on the 30 ms control tick as
+// a fallback; calling it from a fast core1 timer removes up to 30 ms of idle
+// wait before notifying a waiting companion. Does nothing when no response is
+// pending.
+void btstack_host_service_config_ble_response(void);
+
 // ============================================================================
 // STATUS
 // ============================================================================

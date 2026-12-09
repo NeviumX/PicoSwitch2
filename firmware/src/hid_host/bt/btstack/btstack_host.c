@@ -1300,6 +1300,39 @@ static void btlife_record(uint8_t code, uint8_t a, uint16_t b)
     btlife_record_addr(code, a, b, NULL);
 }
 
+// Reserve at least one of the controller's shared HCI ACL TX slots
+// (MAX_NR_CONTROLLER_ACL_BUFFERS = 3) while a controller is connected, so a
+// management notification never leaves < 1 free slot for controller traffic.
+// Do NOT poll feedback_get_state() here: it mutates s_fb[p] and latches
+// led_dirty on unused player slots (1..3) that never call feedback_clear_dirty().
+// Controller feedback already runs ahead of this pump in rumble_timer_handler().
+// Cap deferral tightly so sustained bursts never stall a waiting client.
+#define CONFIG_BLE_TX_MIN_FREE_ACL_SLOTS_WITH_CONTROLLER 2
+#define CONFIG_BLE_TX_MAX_DEFER_MS                       15u
+
+static bool config_ble_should_defer_tx(void)
+{
+    uint32_t waited_ms = 0u;
+    if (config_ble.tx_pending_since_ms != 0u) {
+        waited_ms = (uint32_t)(btstack_run_loop_get_time_ms() -
+                               config_ble.tx_pending_since_ms);
+    }
+    int free_acl_slots = 0;
+    if (config_ble.handle != HCI_CON_HANDLE_INVALID) {
+        free_acl_slots = hci_number_free_acl_slots_for_handle(config_ble.handle);
+    }
+    ns2_bt_mgmt_tx_priority_t priority = {
+        .controller_connected = btstack_host_controller_connected(),
+        .ble_report_pending = ble_report_pending,
+        .free_acl_slots = free_acl_slots,
+        .min_free_acl_slots_with_controller =
+            CONFIG_BLE_TX_MIN_FREE_ACL_SLOTS_WITH_CONTROLLER,
+        .waited_ms = waited_ms,
+        .max_defer_ms = CONFIG_BLE_TX_MAX_DEFER_MS,
+    };
+    return ns2_bt_mgmt_tx_should_defer(&priority);
+}
+
 static void config_ble_can_send(void *context)
 {
     (void)context;
@@ -1309,6 +1342,12 @@ static void config_ble_can_send(void *context)
         config_ble.closing || !config_ble.notifications_enabled ||
         config_ble.handle == HCI_CON_HANDLE_INVALID ||
         !config_ble_link_trusted(config_ble.handle)) {
+        return;
+    }
+
+    // Yield one tick to controller input, feedback, or ACL buffer headroom.
+    // tx_requested is already false, so the next pump tick re-arms cleanly.
+    if (config_ble_should_defer_tx()) {
         return;
     }
 
@@ -1370,6 +1409,10 @@ static void config_ble_pump_response(void)
     }
 
     if (config_ble.tx_requested) {
+        return;
+    }
+
+    if (config_ble_should_defer_tx()) {
         return;
     }
 
@@ -4952,6 +4995,15 @@ void btstack_host_service_pending_ble_report(void)
     route_ble_hid_report(pending_ble_conn_index,
                          pending_ble_connection_generation,
                          pending_ble_report, pending_ble_report_len);
+}
+
+void btstack_host_service_config_ble_response(void)
+{
+    if (!hid_state.initialized || !config_ble.service_available ||
+        !config_ble.mode_active || !config_ble_authorized()) {
+        return;
+    }
+    config_ble_pump_response();
 }
 
 void btstack_host_process(void)
